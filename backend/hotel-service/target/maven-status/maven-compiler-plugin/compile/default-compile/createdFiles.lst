@@ -1,0 +1,16 @@
+com\tripforge\hotelservice\model\Hotel.class
+com\tripforge\hotelservice\dto\MlServiceResponse.class
+com\tripforge\hotelservice\exception\GlobalExceptionHandler.class
+com\tripforge\hotelservice\repository\HotelRepository.class
+com\tripforge\hotelservice\controller\HotelController.class
+com\tripforge\hotelservice\HotelServiceApplication.class
+com\tripforge\hotelservice\config\RedisConfig.class
+com\tripforge\hotelservice\dto\MlServiceRequest.class
+com\tripforge\hotelservice\dto\HotelRecommendationRequest.class
+com\tripforge\hotelservice\config\AppConfig.class
+com\tripforge\hotelservice\config\LoggingConfig.class
+com\tripforge\hotelservice\dto\MlServiceRequest$Preferences.class
+com\tripforge\hotelservice\service\HotelService.class
+com\tripforge\hotelservice\dto\ErrorResponse.class
+com\tripforge\hotelservice\controller\HealthController.class
+com\tripforge\hotelservice\dto\HotelDto.class

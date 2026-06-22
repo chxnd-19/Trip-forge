@@ -1,0 +1,8 @@
+node_modules/
+backend/venv/
+backend/__pycache__/
+build_log.txt
+scratch/
+.env
+.vscode/
+.DS_Store

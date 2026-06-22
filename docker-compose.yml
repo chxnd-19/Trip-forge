@@ -1,0 +1,293 @@
+services:
+  # ─────────────────────────────────────────────
+  # Infrastructure
+  # ─────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: tf-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tf_user
+      POSTGRES_PASSWORD: tf_password
+      POSTGRES_DB: tripforge
+    ports:
+      - "5432:5432"
+    volumes:
+      - tf-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tf_user -d tripforge"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: redis:alpine
+    container_name: tf-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ─────────────────────────────────────────────
+  # Service Registry
+  # ─────────────────────────────────────────────
+  eureka-server:
+    build: ./backend/eureka-server
+    container_name: tf-eureka
+    restart: unless-stopped
+    ports:
+      - "8761:8761"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8761/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ─────────────────────────────────────────────
+  # AI / ML Engine  (optional — platform works without it)
+  # ─────────────────────────────────────────────
+  ml-service:
+    build: ./backend/ml-service
+    container_name: tf-ml
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-YOUR_API_KEY_HERE}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-YOUR_API_KEY_HERE}
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka
+      SPRING_REDIS_HOST: redis
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 20s
+      timeout: 15s
+      retries: 5
+      start_period: 120s
+
+  place-intelligence-service:
+    build: ./backend/place-intelligence-service
+    container_name: tf-places
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-YOUR_API_KEY_HERE}
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka
+      SPRING_REDIS_HOST: redis
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+
+  weather-service:
+    build: ./backend/weather-service
+    container_name: tf-weather
+    restart: unless-stopped
+    ports:
+      - "8087:8087"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-YOUR_API_KEY_HERE}
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka
+      SPRING_REDIS_HOST: redis
+
+  # ─────────────────────────────────────────────
+  # API Gateway
+  # ─────────────────────────────────────────────
+  api-gateway:
+    build: ./backend/api-gateway
+    container_name: tf-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      SPRING_PROFILES_ACTIVE: docker
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  # ─────────────────────────────────────────────
+  # Core Business Services
+  # ─────────────────────────────────────────────
+  auth-service:
+    build: ./backend/auth-service
+    container_name: tf-auth
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+      SPRING_DATASOURCE_USERNAME: tf_user
+      SPRING_DATASOURCE_PASSWORD: tf_password
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  budget-service:
+    build: ./backend/budget-service
+    container_name: tf-budget
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+      SPRING_DATASOURCE_USERNAME: tf_user
+      SPRING_DATASOURCE_PASSWORD: tf_password
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8084/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  split-service:
+    build: ./backend/split-service
+    container_name: tf-split
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+      SPRING_DATASOURCE_USERNAME: tf_user
+      SPRING_DATASOURCE_PASSWORD: tf_password
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8085/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  hotel-service:
+    build: ./backend/hotel-service
+    container_name: tf-hotel
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+      SPRING_DATASOURCE_USERNAME: tf_user
+      SPRING_DATASOURCE_PASSWORD: tf_password
+      ML_SERVICE_URL: http://ml-service:8000
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-YOUR_API_KEY_HERE}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8083/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  trip-service:
+    build: ./backend/trip-service
+    container_name: tf-trip
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      budget-service:
+        condition: service_healthy
+      split-service:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tripforge
+      SPRING_DATASOURCE_USERNAME: tf_user
+      SPRING_DATASOURCE_PASSWORD: tf_password
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      ML_HOTEL_URL: http://ml-service:8000/ml/hotel-rank
+      ML_ITINERARY_URL: http://ml-service:8000/ml/generate-itinerary
+      BUDGET_SERVICE_URL: http://budget-service:8084/api/budgets/calculate
+      SPLIT_SERVICE_URL: http://split-service:8085/api/splits/equal
+      ML_SERVICE_ENABLED: "true"
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-YOUR_API_KEY_HERE}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  # ─────────────────────────────────────────────
+  # Frontend
+  # ─────────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: tf-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    environment:
+      VITE_API_URL: http://localhost:8080
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  tf-db-data:
